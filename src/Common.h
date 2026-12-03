@@ -49,3 +49,4 @@ FramePtr RotatedCopy(const Frame& f, int rot);
 
 void LogInit(const std::wstring& path);
 void Log(const wchar_t* fmt, ...);
+bool LogEnabled();

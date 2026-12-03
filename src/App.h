@@ -44,6 +44,7 @@ enum HotId : int {
     H_TOG_TOTP,
     H_TOG_BLUR,
     H_TOG_ROTATE,
+    H_TOG_ZOOM,
     H_ROTATE,
     H_NL_ENTER,
     H_NL_SPACE,
@@ -140,6 +141,9 @@ private:
 
     void BuildTextModel(const OcrResult& r);
     void ResetText();
+    std::vector<D2D1_RECT_F> RevealRects(bool forZoom = false) const;
+    bool IsStrayLine(size_t i) const;
+    void ZoomToText();
     std::wstring SpanText(const Span& s) const;
     std::wstring SelectionText() const;
     void TypeText(const std::wstring& text, std::vector<char> mask);
@@ -226,6 +230,9 @@ private:
     bool probePending_ = false; // 向きの試行中
     double nextProbeAt_ = 0;    // 次に向きを試してよい時刻
     bool autoRotated_ = false;  // 今の回転は自動で決めたもの
+    int probeVote_ = -1;        // 直前の試行で勝った向き（2 回続けて同じなら回す）
+    double sidewaysSince_ = 0;  // 横向きの文字が見え始めた時刻（0 = 見えていない）
+    double probeVoteAt_ = 0;
     double lastGoodReadAt_ = 0; // 回したあと最後に文字が読めた時刻
     bool blurPeek_ = false;       // 映像右上のボタンで一時的にぼかしを外している（ウィンドウを閉じると戻る）
     bool BlurOn() const { return settings_.blurVideo && !blurPeek_; }
@@ -275,6 +282,10 @@ private:
     bool typing_ = false;
 
     float zoom_ = 1.f, panX_ = 0, panY_ = 0;
+    // 文字の範囲への自動ズーム（止めたときに滑らかに寄る）
+    bool zoomAnim_ = false;
+    double zoomAnimAt_ = 0;
+    float zoomFrom_ = 1.f, zoomTo_ = 1.f, panFromX_ = 0, panFromY_ = 0, panToX_ = 0, panToY_ = 0;
     struct {
         float s = 1, cx = 0, cy = 0;
     } view_;

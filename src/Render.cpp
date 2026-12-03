@@ -420,24 +420,7 @@ void App::DrawVideo(const Layout& L) {
                     rt_->DrawBitmap(videoBmp_.Get(), dest, 1.f, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
                     rt_->PopAxisAlignedClip();
                 };
-                for (const auto& line : lines_) {
-                    const float size = std::min(line.rc.right - line.rc.left, line.rc.bottom - line.rc.top); // 文字の大きさ
-                    const float px = std::max(12.f, size), py = std::max(8.f, size * 0.7f);
-                    reveal(RectF(line.rc.left - px, line.rc.top - py, line.rc.right + px, line.rc.bottom + py));
-                }
-                // 認証コードは、すぐ上にあるアカウント名が読めないとどれを選べばよいか分からない。
-                // アカウント名は字が小さく、文字として認識されないことが多いので、コードの上と右も見せる。
-                // 右端は、コードと左端のそろった行（読めたアカウント名）があればそこまで。1 つも読めていなければ
-                // コードの幅の 2.4 倍にする（広げすぎるとスマホの外の背景まで見えてしまう）。
-                for (const auto& c : chunks_) {
-                    if (!c.totp) continue;
-                    const float w = c.rc.right - c.rc.left, h = c.rc.bottom - c.rc.top;
-                    float right = 0;
-                    for (const auto& line : lines_)
-                        if (std::fabs(line.rc.left - c.rc.left) < h) right = std::max(right, line.rc.right);
-                    right = right > c.rc.right + h ? std::min(right + h * 0.5f, c.rc.left + w * 3.6f) : c.rc.left + w * 2.4f;
-                    reveal(RectF(c.rc.left - h, c.rc.top - h * 1.6f, right, c.rc.bottom + h * 0.8f));
-                }
+                for (const auto& r : RevealRects()) reveal(r);
             }
         } else {
             rt_->DrawBitmap(videoBmp_.Get(), dest, 1.f, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
@@ -792,6 +775,7 @@ void App::DrawSettings(const Layout& L) {
     header(L"動作");
     toggle(L"映像をぼかす", L"認識した文字のまわりだけ、はっきり表示します", settings_.blurVideo, H_TOG_BLUR);
     toggle(L"横向きの文字を自動で回転", L"スマホや書類を横向きにかざしても読み取ります", settings_.autoRotate, H_TOG_ROTATE);
+    toggle(L"読み取った範囲を拡大表示", L"止まったとき、文字のあるところを大きく表示します", settings_.autoZoom, H_TOG_ZOOM);
     toggle(L"テキストを認識したら自動で一時停止", L"", settings_.autoPause, H_TOG_AUTOPAUSE);
     toggle(L"TOTP 自動モード", L"認証コード「123 456」を見つけたら 123456 を自動で入力", TotpOn(), H_TOG_TOTP);
     toggle(L"入力が終わったら自動で閉じる", L"", settings_.autoClose, H_TOG_AUTOCLOSE);

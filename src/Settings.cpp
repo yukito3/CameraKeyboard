@@ -58,6 +58,7 @@ void Settings::Load() {
     totpMode = ReadInt(ini, L"TotpMode", 0) != 0;
     blurVideo = ReadInt(ini, L"BlurVideo", 1) != 0;
     autoRotate = ReadInt(ini, L"AutoRotate", 1) != 0;
+    autoZoom = ReadInt(ini, L"AutoZoom", 1) != 0;
     newlineMode = std::clamp(ReadInt(ini, L"NewlineMode", 0), 0, 2);
     unit = std::clamp(ReadInt(ini, L"Unit", 0), 0, 1);
     hotkeyMods = (UINT)ReadInt(ini, L"HotkeyMods", MOD_CONTROL | MOD_ALT) & (MOD_CONTROL | MOD_ALT | MOD_SHIFT | MOD_WIN);
@@ -85,6 +86,7 @@ void Settings::Save() const {
     WriteInt(ini, L"TotpMode", totpMode);
     WriteInt(ini, L"BlurVideo", blurVideo);
     WriteInt(ini, L"AutoRotate", autoRotate);
+    WriteInt(ini, L"AutoZoom", autoZoom);
     WriteInt(ini, L"NewlineMode", newlineMode);
     WriteInt(ini, L"Unit", unit);
     WriteInt(ini, L"HotkeyMods", (int)hotkeyMods);

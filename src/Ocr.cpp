@@ -73,10 +73,44 @@ float ReadScore(const OcrResult& r) {
     return s;
 }
 
+// Windows の OCR は、縦に並んだ行を「時計回りに 90 度倒れた文字」とみなして読む。
+// そのため時計回りに倒れた文字は回さなくてもきれいに読め（回して読むより文字数が多いことさえある）、
+// 反時計回りに倒れた文字は逆さまに読んだような崩れた英数字（9S6, 8LS など）になる。
+// 回さずに読んだ英数字が崩れていなければ、時計回りに倒れている（= 270 度回せば正しい向き）とみなす。
+// 縦書きの日本語は英数字がほとんどないので、ここには当てはまらない。
+bool CleanSidewaysAscii(const OcrResult& r) {
+    int chars = 0, alnum = 0, mixed = 0;
+    for (const auto& l : r.lines) {
+        for (const auto& w : l.words) {
+            int al = 0, dg = 0;
+            for (wchar_t c : w.text) {
+                if (c < 128 && iswalnum(c)) {
+                    ++al;
+                    if (iswdigit(c)) ++dg;
+                }
+            }
+            chars += (int)w.text.size();
+            alnum += al;
+            if (al == (int)w.text.size() && dg > 0 && dg < al) mixed += al; // 数字と英字が混ざった語
+        }
+    }
+    return alnum >= 6 && mixed * 10 <= alnum && alnum * 10 >= chars * 4;
+}
+
 OcrResult Recognize(const OcrEngine& engine, const Frame& frame) {
     OcrResult r;
     r.lang = engine.RecognizerLanguage().LanguageTag();
     auto res = engine.RecognizeAsync(ToBitmap(frame)).get();
+    // 文字が傾いていると、OCR は画像の中心まわりに傾きを戻した座標で枠を返す（TextAngle = 時計回りの傾き）。
+    // そのままだと枠が文字からずれるので、枠の中心を元の傾きへ回し戻す（大きさはそのまま）。
+    float sn = 0, cs = 1;
+    if (auto ang = res.TextAngle(); ang && std::fabs(ang.Value()) > 0.2) {
+        const double a = ang.Value() * 3.14159265358979 / 180.0;
+        sn = (float)std::sin(a);
+        cs = (float)std::cos(a);
+        Log(L"ocr: text angle %.1f", ang.Value());
+    }
+    const float ccx = frame.w / 2.f, ccy = frame.h / 2.f;
     for (auto const& line : res.Lines()) {
         OcrLine ol;
         for (auto const& word : line.Words()) {
@@ -84,6 +118,11 @@ OcrResult Recognize(const OcrEngine& engine, const Frame& frame) {
             std::wstring text(word.Text());
             if (text.empty() || rc.Width <= 0 || rc.Height <= 0) continue;
             r.charCount += (int)text.size();
+            if (sn != 0) {
+                const float dx = rc.X + rc.Width / 2 - ccx, dy = rc.Y + rc.Height / 2 - ccy;
+                rc.X = ccx + dx * cs - dy * sn - rc.Width / 2;
+                rc.Y = ccy + dx * sn + dy * cs - rc.Height / 2;
+            }
             ol.words.push_back({std::move(text), rc.X, rc.Y, rc.Width, rc.Height});
         }
         if (!ol.words.empty()) r.lines.push_back(std::move(ol));
@@ -198,14 +237,27 @@ void OcrService::ThreadMain() {
                         scores[i] = ReadScore(results[i]);
                         Log(L"ocr: probe rot=%d chars=%d sideways=%d score=%.1f", rots[i], results[i].charCount,
                             SidewaysChars(results[i]), scores[i]);
+                        if (LogEnabled()) { // 向きの判定を調べられるよう、読めた文字も残す（--log のときだけ）
+                            std::wstring t;
+                            for (const auto& l : results[i].lines) {
+                                for (const auto& w : l.words) t += w.text + L" ";
+                                t += L"/ ";
+                            }
+                            Log(L"  probe-text %s", t.c_str());
+                        }
                     }
                     // 回すのは、はっきり勝ったときだけ。
-                    // ・今の向きより 1.25 倍以上よく読める（縦書きの日本語などを誤って回さないため）
-                    // ・反対向き（逆さま）より 1.3 倍以上よく読める。逆さまの文字も OCR は何かしら読んでしまうので、
-                    //   差が小さいときは向きを取り違えている恐れがある。逆さまに固定すると何も読めなくなるので回さない。
+                    // ・今の向きより 1.25 倍以上よく読め、読めた文字数も今の向き以上（縦書きの日本語などを誤って回さないため）
+                    // ・反対向き（逆さま）より 1.1 倍以上よく読める。逆さまの文字も OCR はかなり読んでしまい、
+                    //   正しい向きとの差は 1.2〜1.4 倍ほどしかない。差がないときは決めずに回さない。
+                    // 1 回の結果では決めず、App 側で 2 回続けて同じ向きが勝ったときに回す。
                     int pick = 0;
                     const int better = scores[1] >= scores[2] ? 1 : 2, other = 3 - better;
-                    if (scores[better] > scores[0] * 1.25f && scores[better] > scores[other] * 1.3f) pick = better;
+                    if (scores[better] > scores[0] * 1.25f && results[better].charCount >= results[0].charCount &&
+                        scores[better] >= scores[other] * 1.1f)
+                        pick = better;
+                    else if (CleanSidewaysAscii(results[0]) && results[2].charCount < results[0].charCount)
+                        pick = 1; // 回さずにきれいに読めた = 時計回りに倒れている（上の説明）。逆向き(90)のほうが読めるなら決めない
                     r = std::move(results[pick]);
                     done->frame = frames[pick];
                     done->probeRot = rots[pick];

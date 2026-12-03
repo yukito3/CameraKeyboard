@@ -13,6 +13,8 @@ void LogInit(const std::wstring& path) {
     DeleteFileW(path.c_str());
 }
 
+bool LogEnabled() { return !g_logPath.empty(); }
+
 // --log <file> を付けて起動したときだけ書く。認識したテキスト（パスワードかもしれない）を含むので、
 // 既定ではどこにも出力しない。
 void Log(const wchar_t* fmt, ...) {

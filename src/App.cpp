@@ -18,6 +18,7 @@ const int kHotkeyId = 1;
 const UINT_PTR kTimer = 1;
 const UINT_PTR kPromoteTimer = 2;
 const double kResumeGrace = 1.2; // 再開してから自動一時停止が再び有効になるまでの秒数
+const double kSidewaysHold = 2.5; // 横向きの文字が見えてから、向きが決まるのを待つ最長の秒数
 const float kMinW = 640, kMinH = 440;
 UINT g_taskbarCreated = 0;
 
@@ -766,13 +767,24 @@ void App::OnOcrDone(OcrDone* done) {
         if (d->frame->session != camera_.Session() || !d->result.ok) return;
         // 向きの試行の結果: 回したほうがよく読めたなら、以降のフレームを回して取り込む
         if (d->probeRot > 0 && d->frame->rotation != camera_.Rotation()) {
+            // 1 回だけの勝ちでは回さない（手ぶれした 1 フレームで逆さまに決まるのを防ぐ）。すぐにもう一度試す。
+            if (probeVote_ != d->frame->rotation || t - probeVoteAt_ > 4) {
+                probeVote_ = d->frame->rotation;
+                probeVoteAt_ = t;
+                nextProbeAt_ = t;
+                Log(L"rotate: candidate %d", d->frame->rotation);
+                return;
+            }
             SetRotation(d->frame->rotation);
             autoRotated_ = true;
             lastGoodReadAt_ = t;
             Toast(L"横向きの文字を見つけたので、映像を回しました", 0);
             Log(L"rotate: auto -> %d", d->frame->rotation);
         } else if (d->probeRot == 0) {
-            nextProbeAt_ = t + 5; // 今の向きのままがよかった（縦書きなど）: しばらく試さない
+            probeVote_ = -1;
+            // 今の向きのままがよかった（縦書きなど）か、決めきれなかった。
+            // 横向きの文字が見え始めたばかりなら、ピントが合うまですぐ試し直す。それ以降は少し間を空ける。
+            nextProbeAt_ = t + (sidewaysSince_ > 0 && t - sidewaysSince_ < kSidewaysHold ? 0.3 : 2.5);
         }
         if (d->frame->rotation != camera_.Rotation()) return; // 回す前の向きで認識した古い結果
         // 自動で回したあと文字がほとんど読めない = 向きを取り違えたか、かざし方が変わった。回転なしに戻す。
@@ -794,15 +806,20 @@ void App::OnOcrDone(OcrDone* done) {
         tentativeAt_ = t;
         lastOcrChars_ = d->result.charCount;
         // 文字が縦に並んで読めた = 横向きにかざされているかもしれない。向きを変えて読み比べる。
-        if (settings_.autoRotate && d->probeRot < 0 && !probePending_ && t >= nextProbeAt_) {
-            const int side = SidewaysChars(d->result);
-            if (side >= 3 && side * 2 >= d->result.charCount && ocr_.SubmitProbe(d->frame)) {
-                probePending_ = true;
-                nextProbeAt_ = t + 1.5;
-                lastOcrSubmit_ = t;
-                return;
-            }
+        const int side = SidewaysChars(d->result);
+        const bool sideways = settings_.autoRotate && side >= 3 && side * 2 >= d->result.charCount;
+        if (!sideways) sidewaysSince_ = 0;
+        else if (sidewaysSince_ == 0) sidewaysSince_ = t;
+        if (sideways && d->probeRot < 0 && !probePending_ && t >= nextProbeAt_ && ocr_.SubmitProbe(d->frame)) {
+            probePending_ = true;
+            nextProbeAt_ = t + 1.5;
+            lastOcrSubmit_ = t;
+            return;
         }
+        // 横向きの文字が見え始めてしばらくは、向きが決まるのを待つ（横倒しのまま止めたり、認証コードを入力したりしない）。
+        // Windows の OCR は横倒しの文字もある程度読めるので、待たないと回す前に止まってしまう。
+        // 決めきれないまま時間が過ぎたら、横向きのままでも止める（縦書きの文書など）。
+        if (sideways && (probePending_ || probeVote_ >= 0 || t - sidewaysSince_ < kSidewaysHold)) return;
         if (TotpOn()) { // TOTP モード中は、ふつうの文字では止めずに認証コードだけを待つ
             HandleTotpLive(*d, t);
             return;
@@ -816,6 +833,7 @@ void App::OnOcrDone(OcrDone* done) {
             ocrPending_ = false;
             pausedSig_ = MakeSig(d->result);
             BuildTextModel(d->result);
+            if (!zoomAnim_ && zoom_ <= 1.f) ZoomToText(); // 手動で止めたあと、自分で拡大していなければ
             pauseAt_ = t;
             UpdateTextHover();
             Invalidate();
@@ -853,6 +871,8 @@ bool App::UpdateSteadiness(const OcrResult& r, double t) {
 
 void App::SetRotation(int rot) {
     camera_.SetRotation(rot);
+    probeVote_ = -1;
+    sidewaysSince_ = 0;
     autoRotated_ = false; // 自動で回したときは呼び出し側が立て直す（手動で回したものは勝手に戻さない）
     prevSig_.clear(); // 向きが変わると位置で照合できない
     prevCodes_.clear();
@@ -867,7 +887,7 @@ void App::RotateBy90() {
         frozen_ = RotatedCopy(*frozen_, 90);
         shown_ = frozen_;
         bmpDirty_ = true;
-        zoom_ = 1.f;
+        zoom_ = 1.f, zoomAnim_ = false;
         ResetText();
         pausedSig_.clear();
         RequestOcrForFrozen();
@@ -880,7 +900,7 @@ void App::PauseOn(const FramePtr& frame, const OcrResult* result) {
     frozen_ = frame;
     shown_ = frame;
     bmpDirty_ = true;
-    zoom_ = 1.f;
+    zoom_ = 1.f, zoomAnim_ = false;
     pauseAt_ = NowSec();
     tentative_.clear();
     pausedSig_.clear();
@@ -888,6 +908,7 @@ void App::PauseOn(const FramePtr& frame, const OcrResult* result) {
         ocrPending_ = false;
         pausedSig_ = MakeSig(*result);
         BuildTextModel(*result);
+        ZoomToText();
     } else {
         ResetText();
         RequestOcrForFrozen();
@@ -911,7 +932,7 @@ void App::Resume() {
         if (c.totp) ignoredCodes_.push_back(c.code);
     std::sort(ignoredCodes_.begin(), ignoredCodes_.end());
     ignoreSig_ = std::move(pausedSig_);
-    zoom_ = 1.f;
+    zoom_ = 1.f, zoomAnim_ = false;
     resumeAt_ = NowSec();
     // 向きは回転なしに戻す。次にかざすものは向きが違うかもしれないし、横向きならまた自動で回る。
     // （ignoreSig_ は回した向きの座標なので、同じ向きにまた回ったときに同じ文字での再停止を防げる）
@@ -959,6 +980,95 @@ const Span* App::ClickTarget() const {
     }
     if (settings_.unit == 1 && hoverLine_ >= 0 && hoverLine_ < (int)lines_.size()) return &lines_[hoverLine_];
     return nullptr;
+}
+
+// 拡大する範囲から外す、ぽつんと離れた 1〜2 文字の行（背景の模様などを文字と読んだゴミ）。
+// ほかに文字の行がないときは外さない。
+bool App::IsStrayLine(size_t i) const {
+    const Span& l = lines_[i];
+    if (lines_.size() < 2 || SpanText(l).size() > 2) return false;
+    const float h = std::max(l.rc.bottom - l.rc.top, 1.f);
+    float nearest = 1e9f;
+    for (size_t j = 0; j < lines_.size(); ++j) {
+        if (j == i) continue;
+        const auto& o = lines_[j].rc;
+        const float dx = std::max({0.f, o.left - l.rc.right, l.rc.left - o.right});
+        const float dy = std::max({0.f, o.top - l.rc.bottom, l.rc.top - o.bottom});
+        const float oh = o.bottom - o.top;
+        nearest = std::min(nearest, std::sqrt(dx * dx + dy * dy) / std::max(h, oh));
+    }
+    return nearest > 3.f; // 文字の高さの 3 倍より離れている
+}
+
+// 止めた映像で鮮明に見せる範囲（画像座標）。読み取った文字の行と、認証コードのまわり。
+std::vector<D2D1_RECT_F> App::RevealRects(bool forZoom) const {
+    std::vector<D2D1_RECT_F> out;
+    // 拡大する範囲を決めるときは、認証コードがあればコードとアカウント名だけを見る（スマホの外の小さなゴミを無視する）
+    const bool totpOnly = forZoom && std::any_of(chunks_.begin(), chunks_.end(), [](const Span& c) { return c.totp; });
+    for (size_t i = 0; i < lines_.size() && !totpOnly; ++i) {
+        const auto& line = lines_[i];
+        if (forZoom && IsStrayLine(i)) continue;
+        const float size = std::min(line.rc.right - line.rc.left, line.rc.bottom - line.rc.top); // 文字の大きさ
+        const float px = std::max(12.f, size), py = std::max(8.f, size * 0.7f);
+        out.push_back(RectF(line.rc.left - px, line.rc.top - py, line.rc.right + px, line.rc.bottom + py));
+    }
+    // 認証コードは、すぐ上にあるアカウント名が読めないとどれを選べばよいか分からない。
+    // アカウント名は字が小さく、文字として認識されないことが多いので、コードの上と右も見せる。
+    // 右端は、コードと左端のそろった行（読めたアカウント名）があればそこまで。1 つも読めていなければ
+    // コードの幅の 2.4 倍にする（広げすぎるとスマホの外の背景まで見えてしまう）。
+    for (const auto& c : chunks_) {
+        if (!c.totp) continue;
+        const float w = c.rc.right - c.rc.left, h = c.rc.bottom - c.rc.top;
+        float right = 0;
+        for (const auto& line : lines_)
+            if (std::fabs(line.rc.left - c.rc.left) < h) right = std::max(right, line.rc.right);
+        right = right > c.rc.right + h ? std::min(right + h * 0.5f, c.rc.left + w * 3.6f) : c.rc.left + w * 2.4f;
+        out.push_back(RectF(c.rc.left - h, c.rc.top - h * 1.6f, right, c.rc.bottom + h * 0.8f));
+    }
+    return out;
+}
+
+// 読み取った文字がまとまっている範囲が映像いっぱいに見えるよう、滑らかに拡大する。
+// 文字が映像の一部にしか映っていないとき、クリックしやすく、読み違いも確かめやすくなる。
+void App::ZoomToText() {
+    if (!settings_.autoZoom || mode_ != Mode::Paused || !shown_ || shown_->w <= 0 || shown_->h <= 0) return;
+    const auto rects = RevealRects(true);
+    if (rects.empty()) return;
+    const float iw = (float)shown_->w, ih = (float)shown_->h;
+    D2D1_RECT_F b = rects[0];
+    for (const auto& r : rects) {
+        b.left = std::min(b.left, r.left);
+        b.top = std::min(b.top, r.top);
+        b.right = std::max(b.right, r.right);
+        b.bottom = std::max(b.bottom, r.bottom);
+    }
+    b.left = std::max(0.f, b.left);
+    b.top = std::max(0.f, b.top);
+    b.right = std::min(iw, b.right);
+    b.bottom = std::min(ih, b.bottom);
+    if (b.right - b.left < 1 || b.bottom - b.top < 1) return;
+
+    const Layout L = ComputeLayout();
+    const float aw = L.video.right - L.video.left, ah = L.video.bottom - L.video.top;
+    if (aw <= 0 || ah <= 0) return;
+    const float fit = std::min(aw / iw, ah / ih); // 拡大なしの倍率
+    // 周りに 1 割ほど余白を残す。小さな文字を大きくしすぎると画素が粗く見えるので 4 倍まで
+    const float want = std::min(aw / (b.right - b.left), ah / (b.bottom - b.top)) * 0.88f / fit;
+    const float z = std::clamp(want, 1.f, 4.f);
+    if (z < 1.15f) return; // ほとんど変わらないなら拡大しない
+
+    zoomFrom_ = zoom_;
+    panFromX_ = panX_;
+    panFromY_ = panY_;
+    zoomTo_ = z;
+    // UpdateView と同じ範囲にパンを収めておく（アニメーションの途中で跳ねないように）
+    const float s = fit * z, hw = aw / (2 * s), hh = ah / (2 * s);
+    const float cx = (b.left + b.right) / 2, cy = (b.top + b.bottom) / 2;
+    panToX_ = iw / 2 <= hw ? iw / 2 : std::clamp(cx, hw, iw - hw);
+    panToY_ = ih / 2 <= hh ? ih / 2 : std::clamp(cy, hh, ih - hh);
+    zoomAnim_ = true;
+    zoomAnimAt_ = NowSec();
+    Invalidate();
 }
 
 std::wstring App::TypeTextOf(const Span& s) const { return s.totp ? s.code : SpanText(s); }
@@ -1099,6 +1209,7 @@ bool App::ToggleState(int id) const {
     case H_TOG_TOTP: return TotpOn();
     case H_TOG_BLUR: return settings_.blurVideo;
     case H_TOG_ROTATE: return settings_.autoRotate;
+    case H_TOG_ZOOM: return settings_.autoZoom;
     }
     return false;
 }
@@ -1151,6 +1262,22 @@ void App::Tick() {
         if (nv != settingsT_) anim = true;
         settingsT_ = nv;
     }
+    if (zoomAnim_) {
+        if (mode_ != Mode::Paused) {
+            zoomAnim_ = false;
+        } else {
+            // 倍率は比で補間すると、寄っていく速さが一定に見える
+            const float p = (float)std::clamp((t - zoomAnimAt_) / 0.35, 0.0, 1.0);
+            const float e = 1 - (1 - p) * (1 - p) * (1 - p);
+            zoom_ = zoomFrom_ * std::pow(zoomTo_ / zoomFrom_, e);
+            panX_ = panFromX_ + (panToX_ - panFromX_) * e;
+            panY_ = panFromY_ + (panToY_ - panFromY_) * e;
+            if (p >= 1) zoomAnim_ = false;
+            UpdateView(ComputeLayout());
+            UpdateTextHover();
+            anim = true;
+        }
+    }
     if (mode_ == Mode::Starting || mode_ == Mode::Live || ocrPending_ || typing_ || recHotkey_) anim = true;
     if (t - toastAt_ < 3.0 || t - pauseAt_ < 0.6 || t - typedAt_ < 1.2) anim = true;
 
@@ -1193,7 +1320,7 @@ void App::UpdateView(const Layout& L) {
         return;
     }
     const float iw = (float)shown_->w, ih = (float)shown_->h;
-    if (mode_ != Mode::Paused) zoom_ = 1.f;
+    if (mode_ != Mode::Paused) zoom_ = 1.f, zoomAnim_ = false;
     view_.s = std::min(aw / iw, ah / ih) * zoom_;
     // 拡大中は映像の外側が見えない範囲にパンを制限する
     const float hw = aw / (2 * view_.s), hh = ah / (2 * view_.s);
@@ -1380,6 +1507,7 @@ void App::OnMouseMove(float x, float y) {
     case Drag::Pan:
         if (!panMoved_ && (std::fabs(x - bandStart_.x) > 4 || std::fabs(y - bandStart_.y) > 4)) panMoved_ = true;
         if (panMoved_ && zoom_ > 1.f) {
+            zoomAnim_ = false;
             panX_ -= (x - panLast_.x) / view_.s;
             panY_ -= (y - panLast_.y) / view_.s;
             UpdateView(ComputeLayout());
@@ -1504,6 +1632,7 @@ void App::OnWheel(float x, float y, int delta) {
         return;
     }
     if (mode_ != Mode::Paused || !PtIn(videoRc_, x, y) || !shown_) return;
+    zoomAnim_ = false;
     const auto before = ScrToImg(x, y);
     const float z = std::clamp(zoom_ * std::pow(1.25f, delta / 120.f), 1.f, 8.f);
     if (z == zoom_) return;
@@ -1580,6 +1709,9 @@ void App::OnClick(int id) {
         settings_.autoRotate = !settings_.autoRotate;
         nextProbeAt_ = 0;
         break;
+    case H_TOG_ZOOM:
+        settings_.autoZoom = !settings_.autoZoom;
+        break;
     case H_ROTATE:
         RotateBy90();
         return;
@@ -1587,7 +1719,7 @@ void App::OnClick(int id) {
         StartCamera();
         return;
     case H_ZOOMRESET:
-        zoom_ = 1.f;
+        zoom_ = 1.f, zoomAnim_ = false;
         Invalidate();
         return;
     case H_REFRESH:

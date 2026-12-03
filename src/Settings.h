@@ -11,6 +11,7 @@ struct Settings {
     bool keystrokeMode = false;
     bool totpMode = false; // 「123 456」形式の認証コードを見つけたら自動で入力する
     bool autoRotate = true; // 横向きにかざした文字を見つけたら、映像を回して正しい向きにする
+    bool autoZoom = true; // 止めたとき、読み取った文字の範囲を拡大して表示する
     bool blurVideo = true; // 映像をぼかし、認識した文字のまわりだけ鮮明に見せる（顔や背景を映さない）
     int newlineMode = 0; // 0: Enter, 1: スペース, 2: 連結
     int unit = 0;        // 0: 単語, 1: 行
