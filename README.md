@@ -117,7 +117,7 @@ pwsh .\build.ps1        # → dist\CameraKeyboard.exe
 配布用の ZIP は次のコマンドで作ります。中身は exe と、利用者向けの使い方（[package/README.txt](package/README.txt)）の 2 つです。
 
 ```powershell
-pwsh tools\make-zip.ps1          # → dist\CameraKeyboard-1.0.zip
+pwsh tools\make-zip.ps1          # → dist\CameraKeyboard-<作成日時 yyyyMMddHHmm>.zip
 pwsh tools\make-zip.ps1 -Build   # ビルドし直してから作る（アプリは終了しておく）
 ```
 

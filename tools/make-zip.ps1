@@ -1,4 +1,4 @@
-# 配布用の ZIP を作る: dist\CameraKeyboard-<バージョン>.zip
+# 配布用の ZIP を作る: dist\CameraKeyboard-<作成日時 yyyyMMddHHmm>.zip（例: CameraKeyboard-202612031115.zip）
 #   pwsh tools\make-zip.ps1          # いまある dist\CameraKeyboard.exe を使う
 #   pwsh tools\make-zip.ps1 -Build   # ビルドし直してから作る（アプリを終了しておくこと）
 #
@@ -15,10 +15,6 @@ if ($Build) {
 $exe = Join-Path $root 'dist\CameraKeyboard.exe'
 if (-not (Test-Path $exe)) { throw 'dist\CameraKeyboard.exe がありません。先に build.ps1 を実行してください。' }
 
-$v = (Get-Item $exe).VersionInfo
-$version = '{0}.{1}' -f $v.FileMajorPart, $v.FileMinorPart
-if ($v.FileBuildPart -ne 0) { $version += ".$($v.FileBuildPart)" }
-
 $stage = Join-Path $root 'dist\package'
 $dir = Join-Path $stage 'CameraKeyboard'
 if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
@@ -29,7 +25,9 @@ Copy-Item $exe $dir
 $text = (Get-Content (Join-Path $root 'package\README.txt') -Raw -Encoding UTF8) -replace "`r?`n", "`r`n"
 [System.IO.File]::WriteAllText((Join-Path $dir 'README.txt'), $text, (New-Object System.Text.UTF8Encoding($true)))
 
-$zip = Join-Path $root "dist\CameraKeyboard-$version.zip"
+# ファイル名は作った日時（分まで）。どの版を配ったか、名前だけで見分けられるようにする
+$stamp = Get-Date -Format 'yyyyMMddHHmm'
+$zip = Join-Path $root "dist\CameraKeyboard-$stamp.zip"
 if (Test-Path $zip) { Remove-Item $zip -Force }
 Compress-Archive -Path $dir -DestinationPath $zip -CompressionLevel Optimal
 Remove-Item $stage -Recurse -Force
