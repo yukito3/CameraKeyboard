@@ -40,20 +40,19 @@ jobs:
 
       - name: Build Release (x64)
         run: |
-          .\build.ps1 -Configuration Release
+          powershell -ExecutionPolicy Bypass -File .\build.ps1 -Configuration Release
           if (-not (Test-Path 'dist\CameraKeyboard.exe')) { throw 'dist\CameraKeyboard.exe was not produced' }
 
       - name: Package release assets
         run: |
           $ver = '${{ steps.meta.outputs.version }}'
-          $stage = 'dist\stage\CameraKeyboard'
-          New-Item -ItemType Directory -Force $stage | Out-Null
-          Copy-Item 'dist\CameraKeyboard.exe' $stage
-          if (Test-Path 'package\README.txt') {
-            $text = (Get-Content 'package\README.txt' -Raw -Encoding UTF8) -replace "`r?`n", "`r`n"
-            [System.IO.File]::WriteAllText((Join-Path (Resolve-Path $stage).Path 'README.txt'), $text, (New-Object System.Text.UTF8Encoding($true)))
-          }
-          Compress-Archive -Path $stage -DestinationPath "dist\CameraKeyboard-$ver-win64.zip" -CompressionLevel Optimal -Force
+          $dir = 'dist\stage\CameraKeyboard'
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          Copy-Item 'dist\CameraKeyboard.exe' $dir
+          $text = (Get-Content 'package\README.txt' -Raw -Encoding UTF8) -replace "`r?`n", "`r`n"
+          [System.IO.File]::WriteAllText((Join-Path $dir 'README.txt'), $text, (New-Object System.Text.UTF8Encoding($true)))
+          Compress-Archive -Path $dir -DestinationPath "dist\CameraKeyboard-$ver-win64.zip" -CompressionLevel Optimal -Force
+          Remove-Item 'dist\stage' -Recurse -Force
           Get-ChildItem dist
 
       - name: Publish GitHub Release
