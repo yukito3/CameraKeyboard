@@ -40,7 +40,7 @@ jobs:
 
       - name: Build Release (x64)
         run: |
-          powershell -ExecutionPolicy Bypass -File .\build.ps1 -Configuration Release
+          .\build.ps1 -Configuration Release
           if (-not (Test-Path 'dist\CameraKeyboard.exe')) { throw 'dist\CameraKeyboard.exe was not produced' }
 
       - name: Package release assets
