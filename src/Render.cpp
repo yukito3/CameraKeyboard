@@ -778,6 +778,7 @@ void App::DrawSettings(const Layout& L) {
     toggle(L"読み取った範囲を拡大表示", L"止まったとき、文字のあるところを大きく表示します", settings_.autoZoom, H_TOG_ZOOM);
     toggle(L"テキストを認識したら自動で一時停止", L"", settings_.autoPause, H_TOG_AUTOPAUSE);
     toggle(L"TOTP 自動モード", L"認証コード「123 456」を見つけたら 123456 を自動で入力", TotpOn(), H_TOG_TOTP);
+    toggle(L"TOTP 入力後に Enter を押す", L"認証コードの入力後に Enter キーを送ります", settings_.totpEnter, H_TOG_TOTP_ENTER);
     toggle(L"入力が終わったら自動で閉じる", L"", settings_.autoClose, H_TOG_AUTOCLOSE);
     toggle(L"閉じてもトレイに常駐する", L"オフにすると、閉じたあとホットキーで呼び出せません", settings_.stayInTray, H_TOG_TRAY);
     toggle(L"Windows の起動時に常駐を開始", L"", autoStart_, H_TOG_AUTOSTART);

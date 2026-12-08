@@ -56,6 +56,7 @@ void Settings::Load() {
     stayInTray = ReadInt(ini, L"StayInTray", 1) != 0;
     keystrokeMode = ReadInt(ini, L"KeystrokeMode", 0) != 0;
     totpMode = ReadInt(ini, L"TotpMode", 0) != 0;
+    totpEnter = ReadInt(ini, L"TotpEnter", 1) != 0;
     blurVideo = ReadInt(ini, L"BlurVideo", 1) != 0;
     autoRotate = ReadInt(ini, L"AutoRotate", 1) != 0;
     autoZoom = ReadInt(ini, L"AutoZoom", 1) != 0;
@@ -84,6 +85,7 @@ void Settings::Save() const {
     WriteInt(ini, L"StayInTray", stayInTray);
     WriteInt(ini, L"KeystrokeMode", keystrokeMode);
     WriteInt(ini, L"TotpMode", totpMode);
+    WriteInt(ini, L"TotpEnter", totpEnter);
     WriteInt(ini, L"BlurVideo", blurVideo);
     WriteInt(ini, L"AutoRotate", autoRotate);
     WriteInt(ini, L"AutoZoom", autoZoom);

@@ -42,6 +42,7 @@ enum HotId : int {
     H_TOG_TRAY,
     H_TOG_AUTOSTART,
     H_TOG_TOTP,
+    H_TOG_TOTP_ENTER,
     H_TOG_BLUR,
     H_TOG_ROTATE,
     H_TOG_ZOOM,

@@ -1080,7 +1080,10 @@ void App::ZoomToText() {
     Invalidate();
 }
 
-std::wstring App::TypeTextOf(const Span& s) const { return s.totp ? s.code : SpanText(s); }
+std::wstring App::TypeTextOf(const Span& s) const {
+    if (!s.totp) return SpanText(s);
+    return settings_.totpEnter ? s.code + L"\n" : s.code;
+}
 
 void App::TypeSpan(const Span& s) {
     std::vector<char> mask(words_.size(), 0);
@@ -1216,6 +1219,7 @@ bool App::ToggleState(int id) const {
     case H_TOG_TRAY: return settings_.stayInTray;
     case H_TOG_AUTOSTART: return autoStart_;
     case H_TOG_TOTP: return TotpOn();
+    case H_TOG_TOTP_ENTER: return settings_.totpEnter;
     case H_TOG_BLUR: return settings_.blurVideo;
     case H_TOG_ROTATE: return settings_.autoRotate;
     case H_TOG_ZOOM: return settings_.autoZoom;
@@ -1704,6 +1708,9 @@ void App::OnClick(int id) {
     case H_TOG_TOTP:
         SetTotp(!TotpOn());
         return;
+    case H_TOG_TOTP_ENTER:
+        settings_.totpEnter = !settings_.totpEnter;
+        break;
     case H_BLUR: // 映像右上のボタン: この表示の間だけ切り替える（設定は変えない。閉じると元に戻る）
         blurPeek_ = !blurPeek_;
         bmpDirty_ = true; // 表示用の画像を作り直す
