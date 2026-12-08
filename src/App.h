@@ -110,6 +110,7 @@ private:
     static LRESULT CALLBACK MainProc(HWND, UINT, WPARAM, LPARAM);
     static LRESULT CALLBACK TrayProc(HWND, UINT, WPARAM, LPARAM);
     static LRESULT CALLBACK KeyboardHook(int, WPARAM, LPARAM);
+    static void CALLBACK WinEventProc(HWINEVENTHOOK, DWORD, HWND, LONG, LONG, DWORD, DWORD);
     LRESULT OnMain(HWND, UINT, WPARAM, LPARAM);
     LRESULT OnTray(HWND, UINT, WPARAM, LPARAM);
 
@@ -172,6 +173,8 @@ private:
     void PromoteTrayIconSoon();
     void ShowTrayMenu(int x, int y);
     bool RegisterAppHotkey();
+    void InstallKeyboardHook();
+    void UninstallKeyboardHook();
     void BeginHotkeyRec();
     void EndHotkeyRec();
     void OnHotkeyRecorded(UINT mods, UINT vk);
@@ -307,8 +310,10 @@ private:
     float settingsT_ = 0, settingsScroll_ = 0, settingsContentH_ = 0, settingsViewH_ = 0;
     D2D1_RECT_F panelRc_{};
     bool recHotkey_ = false;
+    bool hotkeyDown_ = false;
     int promoteTries_ = 0;
     HHOOK hook_ = nullptr;
+    HWINEVENTHOOK fgHook_ = nullptr;
     bool autoStart_ = false;
     bool hotkeyOk_ = true;
 

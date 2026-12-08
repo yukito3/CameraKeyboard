@@ -17,6 +17,7 @@ const UINT kTrayUid = 1;
 const int kHotkeyId = 1;
 const UINT_PTR kTimer = 1;
 const UINT_PTR kPromoteTimer = 2;
+const UINT_PTR kRehookTimer = 3;
 const double kResumeGrace = 1.2; // 再開してから自動一時停止が再び有効になるまでの秒数
 const double kSidewaysHold = 2.5; // 横向きの文字が見えてから、向きが決まるのを待つ最長の秒数
 const float kMinW = 640, kMinH = 440;
@@ -530,6 +531,9 @@ bool App::Init(HINSTANCE hi, const CmdLine& cmd) {
     AddTrayIcon();
     PromoteTrayIconSoon();
     RegisterAppHotkey();
+    InstallKeyboardHook();
+    fgHook_ = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, nullptr, WinEventProc, 0, 0,
+                              WINEVENT_OUTOFCONTEXT);
     langs_ = OcrService::Languages();
     ocr_.SetLanguage(settings_.ocrLang);
     ocr_.Start(hwnd_);
@@ -550,8 +554,9 @@ int App::Run() {
 void App::Shutdown() {
     camera_.Stop();
     ocr_.Stop();
-    if (hook_) UnhookWindowsHookEx(hook_);
-    hook_ = nullptr;
+    if (fgHook_) UnhookWinEvent(fgHook_);
+    fgHook_ = nullptr;
+    UninstallKeyboardHook();
     RemoveTrayIcon();
 }
 
@@ -559,6 +564,10 @@ void App::Quit() {
     if (quitting_) return;
     quitting_ = true;
     Hide();
+    KillTimer(hwndTray_, kRehookTimer);
+    if (fgHook_) UnhookWinEvent(fgHook_);
+    fgHook_ = nullptr;
+    UninstallKeyboardHook();
     UnregisterHotKey(hwndTray_, kHotkeyId);
     RemoveTrayIcon();
     PostQuitMessage(0);
@@ -1844,16 +1853,40 @@ void App::ShowTrayMenu(int x, int y) {
 bool App::RegisterAppHotkey() {
     UnregisterHotKey(hwndTray_, kHotkeyId);
     hotkeyOk_ = RegisterHotKey(hwndTray_, kHotkeyId, settings_.hotkeyMods | MOD_NOREPEAT, settings_.hotkeyVk) != 0;
+    hotkeyDown_ = false;
     Log(L"hotkey: %s registered=%d", HotkeyText(settings_.hotkeyMods, settings_.hotkeyVk).c_str(), hotkeyOk_);
     return hotkeyOk_;
 }
 
+// mstsc.exe 等のリモートデスクトップは前面時に独自の WH_KEYBOARD_LL を張り、
+// RegisterHotKey より先にキーを奪う。前面ウィンドウ切り替え時にフックを張り直すことで
+// 本アプリのフックを常にチェーンの先頭に保ち、ホットキーを先に拾う。
+void App::InstallKeyboardHook() {
+    if (quitting_) return;
+    if (hook_) UnhookWindowsHookEx(hook_);
+    hook_ = SetWindowsHookExW(WH_KEYBOARD_LL, KeyboardHook, hi_, 0);
+    hotkeyDown_ = false;
+}
+
+void App::UninstallKeyboardHook() {
+    if (hook_) UnhookWindowsHookEx(hook_);
+    hook_ = nullptr;
+    hotkeyDown_ = false;
+}
+
+void CALLBACK App::WinEventProc(HWINEVENTHOOK, DWORD, HWND, LONG, LONG, DWORD, DWORD) {
+    if (!self || self->quitting_) return;
+    self->InstallKeyboardHook();
+    // mstsc.exe 等がフォアグラウンド化直後に子ウィンドウのフォーカスでフックを張る場合があるため少し遅らせて再度先頭へ
+    SetTimer(self->hwndTray_, kRehookTimer, 150, nullptr);
+}
+
 // 本体ウィンドウはフォーカスを持てないので、ホットキーの変更時だけ
-// 低レベルキーボードフックで次のキー入力を拾う。
+// 低レベルキーボードフックで変更用のキー入力を拾う。
 void App::BeginHotkeyRec() {
     if (recHotkey_) return;
     UnregisterHotKey(hwndTray_, kHotkeyId);
-    hook_ = SetWindowsHookExW(WH_KEYBOARD_LL, KeyboardHook, hi_, 0);
+    if (!hook_) InstallKeyboardHook();
     recHotkey_ = hook_ != nullptr;
     if (!recHotkey_) RegisterAppHotkey();
     Invalidate();
@@ -1862,8 +1895,6 @@ void App::BeginHotkeyRec() {
 void App::EndHotkeyRec() {
     if (!recHotkey_) return;
     recHotkey_ = false;
-    if (hook_) UnhookWindowsHookEx(hook_);
-    hook_ = nullptr;
     RegisterAppHotkey();
     Invalidate();
 }
@@ -1895,24 +1926,41 @@ void App::OnHotkeyRecorded(UINT mods, UINT vk) {
 }
 
 LRESULT CALLBACK App::KeyboardHook(int code, WPARAM wp, LPARAM lp) {
-    if (code == HC_ACTION && self && self->recHotkey_) {
+    if (code == HC_ACTION && self) {
         const auto* k = (const KBDLLHOOKSTRUCT*)lp;
-        switch (k->vkCode) {
-        case VK_CONTROL: case VK_LCONTROL: case VK_RCONTROL:
-        case VK_MENU: case VK_LMENU: case VK_RMENU:
-        case VK_SHIFT: case VK_LSHIFT: case VK_RSHIFT:
-        case VK_LWIN: case VK_RWIN:
-            break; // 修飾キーは素通し
-        default:
-            if (wp == WM_KEYDOWN || wp == WM_SYSKEYDOWN) {
-                UINT mods = 0;
-                if (GetAsyncKeyState(VK_CONTROL) & 0x8000) mods |= MOD_CONTROL;
-                if (GetAsyncKeyState(VK_MENU) & 0x8000) mods |= MOD_ALT;
-                if (GetAsyncKeyState(VK_SHIFT) & 0x8000) mods |= MOD_SHIFT;
-                if ((GetAsyncKeyState(VK_LWIN) | GetAsyncKeyState(VK_RWIN)) & 0x8000) mods |= MOD_WIN;
-                PostMessageW(self->hwnd_, WM_APP_HOTKEYREC, mods, k->vkCode);
+        const bool down = (wp == WM_KEYDOWN || wp == WM_SYSKEYDOWN);
+        const bool up = (wp == WM_KEYUP || wp == WM_SYSKEYUP);
+        auto currentMods = [k]() -> UINT {
+            UINT mods = 0;
+            if (GetAsyncKeyState(VK_CONTROL) & 0x8000) mods |= MOD_CONTROL;
+            if ((GetAsyncKeyState(VK_MENU) & 0x8000) || (k->flags & LLKHF_ALTDOWN)) mods |= MOD_ALT;
+            if (GetAsyncKeyState(VK_SHIFT) & 0x8000) mods |= MOD_SHIFT;
+            if ((GetAsyncKeyState(VK_LWIN) | GetAsyncKeyState(VK_RWIN)) & 0x8000) mods |= MOD_WIN;
+            return mods;
+        };
+        if (self->recHotkey_) {
+            switch (k->vkCode) {
+            case VK_CONTROL: case VK_LCONTROL: case VK_RCONTROL:
+            case VK_MENU: case VK_LMENU: case VK_RMENU:
+            case VK_SHIFT: case VK_LSHIFT: case VK_RSHIFT:
+            case VK_LWIN: case VK_RWIN:
+                break; // 修飾キーは素通し
+            default:
+                if (down) PostMessageW(self->hwnd_, WM_APP_HOTKEYREC, currentMods(), k->vkCode);
+                return 1; // 記録中のキーは入力先アプリへ渡さない
             }
-            return 1; // 記録中のキーは入力先アプリへ渡さない
+        } else if (self->hotkeyOk_ && !(k->flags & LLKHF_INJECTED) && k->vkCode == self->settings_.hotkeyVk) {
+            if (down && currentMods() == self->settings_.hotkeyMods) {
+                if (!self->hotkeyDown_) {
+                    self->hotkeyDown_ = true;
+                    PostMessageW(self->hwndTray_, WM_APP_HOTKEY, 0, 0);
+                }
+                return 1; // mstsc.exe 等と RegisterHotKey への二重発火を防ぐ
+            }
+            if (up && self->hotkeyDown_) {
+                self->hotkeyDown_ = false;
+                return 1;
+            }
         }
     }
     return CallNextHookEx(nullptr, code, wp, lp);
@@ -1937,6 +1985,9 @@ LRESULT App::OnTray(HWND h, UINT m, WPARAM w, LPARAM l) {
     case WM_HOTKEY:
         if (w == kHotkeyId) Toggle();
         return 0;
+    case WM_APP_HOTKEY:
+        Toggle();
+        return 0;
     case WM_APP_SHOW:
         if (w & 1) sessionOnce_ = true;
         if (w & 2) sessionTotp_ = true;
@@ -1952,6 +2003,9 @@ LRESULT App::OnTray(HWND h, UINT m, WPARAM w, LPARAM l) {
                 RemoveTrayIcon();
                 AddTrayIcon();
             }
+        } else if (w == kRehookTimer) {
+            KillTimer(h, kRehookTimer);
+            InstallKeyboardHook();
         }
         return 0;
     case WM_APP_TRAY:

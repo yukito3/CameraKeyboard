@@ -36,6 +36,7 @@ enum : UINT {
     WM_APP_OCR,                // lParam = OcrDone*（受信側が delete）
     WM_APP_TYPED,              // wParam = 入力した文字数
     WM_APP_HOTKEYREC,          // wParam = MOD_*, lParam = 仮想キー
+    WM_APP_HOTKEY,             // 低レベルキーボードフックからホットキー発火
     WM_APP_TRAY,
     WM_APP_SHOW,               // 2 つ目のインスタンスから。wParam: bit0 = --once, bit1 = --totp
 };
